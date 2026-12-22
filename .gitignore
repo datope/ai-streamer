@@ -1,0 +1,39 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+
+# Runtime state, logs & caches
+state/
+logs/
+pages/*.html
+thumbnails/
+
+# Heavy local assets & downloads (fetched automatically by scripts/setup_deps.py)
+models/
+tts/
+music/
+vm/
+dist/
+*.onnx
+*.onnx.json
+*.wav
+
+# .NET / WPF Launcher build artifacts
+launcher-wpf/bin/
+launcher-wpf/obj/
+launcher-wpf/publish/
+*.user
+*.exe
+*.exe.prev
+*.dll
+*.pdb
+*.zip

@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI Streamer — OBS Overlay</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: transparent;
+      font-family: 'Bahnschrift', 'Segoe UI Variable Display', 'Segoe UI', Arial, sans-serif;
+      color: #f7f7f5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* =====================================================================
+       LEFT-TOP: "Стримит: [Logo] Name" + 90:00 Broadcast Timer
+       ===================================================================== */
+    #hud-streamer {
+      position: absolute;
+      top: 28px;
+      left: 28px;
+      height: 82px;
+      display: inline-flex;
+      align-items: stretch;
+      background: rgba(14, 15, 19, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 12px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+      z-index: 30;
+      pointer-events: none;
+    }
+    .st-who {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 0 26px 0 22px;
+    }
+    .st-label {
+      font-size: 22px;
+      font-weight: 500;
+      color: #9ba1ae;
+      letter-spacing: 0.2px;
+      line-height: 1;
+      white-space: nowrap;
+    }
+    .st-logo {
+      width: 38px;
+      height: 38px;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+    .st-name {
+      font-size: 32px;
+      font-weight: 700;
+      letter-spacing: -0.3px;
+      line-height: 1;
+      color: #ffffff;
+      white-space: nowrap;
+    }
+    .st-timer-box {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 26px;
+      border-left: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.04);
+      min-width: 150px;
+    }
+    .st-timer {
+      font-variant-numeric: tabular-nums;
+      font-size: 40px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      line-height: 1;
+      color: #ffffff;
+    }
+    .st-timer.ending {
+      color: #ff3b30;
+    }
+
+    /* =====================================================================
+       RIGHT-TOP: Bold Broadcast Leaderboard (clean card highlight, no side bar)
+       ===================================================================== */
+    #hud-leaderboard {
+      position: absolute;
+      top: 28px;
+      right: 28px;
+      width: 404px;
+      padding: 8px;
+      background: rgba(14, 15, 19, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 12px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      z-index: 30;
+      pointer-events: none;
+    }
+    #hud-board {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .lb-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      height: 52px;
+      padding: 0 14px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+    }
+    .lb-row.active {
+      background: #232732;
+      border-color: rgba(255, 255, 255, 0.22);
+    }
+    .lb-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .lb-logo {
+      width: 26px;
+      height: 26px;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+    .lb-name {
+      font-size: 23px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+      color: #d6dae3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .lb-row.active .lb-name {
+      color: #ffffff;
+      font-weight: 700;
+    }
+    .lb-val {
+      font-variant-numeric: tabular-nums;
+      font-size: 24px;
+      font-weight: 700;
+      color: #f3f4f6;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .lb-row.active .lb-val {
+      color: #4ade80;
+    }
+    .lb-val.pending {
+      font-size: 18px;
+      font-weight: 500;
+      color: #848b99;
+    }
+
+    /* =====================================================================
+       Configurable Donation Goal Bar (hidden unless AI enables it)
+       ===================================================================== */
+    #donation-goal-bar {
+      position: absolute;
+      display: none;
+      width: 520px;
+      padding: 12px 18px 14px;
+      border-radius: 6px;
+      background: rgba(12, 13, 16, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      z-index: 28;
+      pointer-events: none;
+    }
+    #donation-goal-bar.show { display: block; }
+    #donation-goal-bar.pos-top_center { top: 28px; left: 50%; transform: translateX(-50%); }
+    #donation-goal-bar.pos-bottom_center { bottom: 24px; left: 50%; transform: translateX(-50%); }
+    #donation-goal-bar.pos-top_right { top: 266px; right: 28px; transform: none; }
+    .goal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      margin-bottom: 9px;
+    }
+    .goal-title {
+      font-size: 20px;
+      font-weight: 700;
+      color: #ffffff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .goal-nums {
+      font-size: 19px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: #e4e6eb;
+      flex-shrink: 0;
+    }
+    .goal-track {
+      height: 10px;
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+    .goal-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 3px;
+      background: var(--goal-color, var(--accent, #4285F4));
+      transition: width 0.5s ease;
+    }
+
+    /* =====================================================================
+       Speech Bubble Subtitles (next to Live2D avatar)
+       ===================================================================== */
+    #speech-bubble-wrap {
+      position: absolute;
+      right: 545px;
+      bottom: 24px;
+      transform: translateY(14px) scale(0.96);
+      max-width: 920px;
+      min-width: 360px;
+      opacity: 0;
+      transition: opacity 0.2s ease, transform 0.22s cubic-bezier(.16,1,.3,1);
+      pointer-events: none;
+      z-index: 35;
+    }
+    #speech-bubble-wrap.show {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+    #speech-bubble {
+      position: relative;
+      padding: 18px 30px;
+      border-radius: 22px;
+      background: #0c0d10;
+      border: 3px solid var(--accent, #4285F4);
+      color: #ffffff;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      font-size: 36px;
+      font-weight: 800;
+      line-height: 1.24;
+      max-height: 25vh;
+      overflow: hidden;
+      text-align: left;
+      box-shadow: 0 16px 40px rgba(0,0,0,0.55);
+      word-break: break-word;
+    }
+    #bubble-tail {
+      position: absolute;
+      right: -30px;
+      top: 18px;
+      width: 34px;
+      height: 36px;
+      overflow: visible;
+      pointer-events: none;
+    }
+
+    /* =====================================================================
+       Live Chat Feed Widget (hidden by default; AI enables & styles freely)
+       ===================================================================== */
+    #chat-feed-widget {
+      position: absolute;
+      display: none;
+      bottom: 28px;
+      left: 28px;
+      width: 380px;
+      max-height: 290px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(14, 15, 19, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+      flex-direction: column;
+      justify-content: flex-end;
+      gap: 7px;
+      z-index: 26;
+      pointer-events: none;
+    }
+    #chat-feed-widget.show { display: flex; }
+    #chat-feed-widget.pos-top_left { top: 126px; bottom: auto; left: 28px; right: auto; }
+    #chat-feed-widget.pos-bottom_left { bottom: 28px; top: auto; left: 28px; right: auto; }
+    #chat-feed-widget.pos-bottom_right { bottom: 28px; top: auto; right: 575px; left: auto; }
+    .cf-row {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      font-size: 16px;
+      line-height: 1.3;
+      word-break: break-word;
+    }
+    .cf-author {
+      font-weight: 700;
+      margin-right: 6px;
+      color: #60a5fa;
+    }
+    .cf-text { color: #f3f4f6; }
+
+    /* =====================================================================
+       Sandboxed AI Widget Slots (positioned cleanly outside corner HUDs)
+       ===================================================================== */
+    .widget-slot {
+      position: absolute;
+      pointer-events: none;
+      z-index: 15;
+    }
+    .widget-slot iframe {
+      width: 100%;
+      height: 100%;
+      border: none;
+      background: transparent;
+      overflow: hidden;
+    }
+    #slot-top_left { top: 126px; left: 28px; width: 400px; height: 310px; }
+    #slot-top_right { top: 266px; right: 28px; width: 400px; height: 130px; }
+    #slot-bottom_left { bottom: 382px; left: 28px; width: 420px; height: 240px; }
+    #slot-banner { top: 24px; left: 50%; transform: translateX(-50%); width: 780px; height: 96px; }
+    #slot-center { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 760px; height: 480px; }
+  </style>
+</head>
+<body>
+  <!-- TOP-LEFT: "Стримит: [Logo] Name" + 90:00 Timer -->
+  <div id="hud-streamer">
+    <div class="st-who">
+      <span class="st-label">Стримит:</span>
+      <img class="st-logo" id="hud-logo" src="/assets/gemini.png?v=2" alt="Gemini" />
+      <span class="st-name" id="hud-name">Gemini</span>
+    </div>
+    <div class="st-timer-box">
+      <span class="st-timer" id="hud-timer">90:00</span>
+    </div>
+  </div>
+
+  <!-- TOP-RIGHT: Leaderboard -->
+  <div id="hud-leaderboard">
+    <div id="hud-board"></div>
+  </div>
+
+  <!-- Optional AI-controlled Donation Goal Bar -->
+  <div id="donation-goal-bar" class="pos-top_center">
+    <div class="goal-head">
+      <span class="goal-title" id="goal-title">Цель донатов</span>
+      <span class="goal-nums" id="goal-nums">0 ₽ / 5 000 ₽</span>
+    </div>
+    <div class="goal-track"><div class="goal-fill" id="goal-fill"></div></div>
+  </div>
+
+  <!-- Optional AI-controlled Live Chat Feed Widget -->
+  <div id="chat-feed-widget" class="pos-bottom_left"></div>
+
+  <!-- Dynamic AI Custom CSS Style Element -->
+  <style id="ai-custom-widget-css"></style>
+
+  <!-- Speech Bubble Subtitles -->
+  <div id="speech-bubble-wrap">
+    <div id="speech-bubble">
+      <span id="speech-bubble-text"></span>
+    </div>
+    <svg id="bubble-tail" viewBox="0 0 34 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M0 10 L31 2 L5 31 Z" fill="#0c0d10" />
+      <path d="M2 10 L31 2 L4 31" stroke="var(--accent, #4285F4)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none" />
+    </svg>
+  </div>
+
+  <!-- AI Custom Dynamic Widgets Layer -->
+  <div id="dynamic-widgets-layer"></div>
+  <!-- Legacy fallback slots (kept only if explicitly addressed) -->
+  <div class="widget-slot" id="slot-top_left"></div>
+  <div class="widget-slot" id="slot-top_right"></div>
+  <div class="widget-slot" id="slot-bottom_left"></div>
+  <div class="widget-slot" id="slot-banner"></div>
+  <div class="widget-slot" id="slot-center"></div>
+
+  <script>
+    const STRICT_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none';";
+    const LOGOS = {
+      gemini: '/assets/gemini.png?v=2',
+      claude: '/assets/claude.png?v=2',
+      gpt: '/assets/gpt.png?v=2',
+      deepseek: '/assets/deepseek.png?v=2',
+    };
+
+    function fmtRub(n) {
+      return Number(n || 0).toLocaleString('ru-RU') + ' ₽';
+    }
+
+    function fmtTimer(sec) {
+      const s = Math.max(0, Math.floor(sec || 0));
+      const m = String(Math.floor(s / 60)).padStart(2, '0');
+      const r = String(s % 60).padStart(2, '0');
+      return `${m}:${r}`;
+    }
+
+    function updateDonationBar(status) {
+      const bar = document.getElementById('donation-goal-bar');
+      const cfg = status && status.donation_bar;
+      if (!cfg || !cfg.enabled) {
+        bar.classList.remove('show');
+        return;
+      }
+      if ((cfg.x !== null && cfg.x !== undefined) || (cfg.y !== null && cfg.y !== undefined)) {
+        bar.className = 'show';
+        bar.style.left = `${Math.max(0, Math.min(1800, Number(cfg.x ?? 28)))}px`;
+        bar.style.top = `${Math.max(0, Math.min(1020, Number(cfg.y ?? 28)))}px`;
+        bar.style.bottom = 'auto';
+        bar.style.transform = 'none';
+      } else {
+        const pos = ['top_center', 'bottom_center', 'top_right'].includes(cfg.position) ? cfg.position : 'top_center';
+        bar.style.left = '';
+        bar.style.top = '';
+        bar.style.bottom = '';
+        bar.style.transform = '';
+        bar.className = `show pos-${pos}`;
+      }
+      const color = cfg.color || (status.active_streamer && status.active_streamer.accent_color) || '#4285F4';
+      bar.style.setProperty('--goal-color', color);
+      const current = Math.max(0, Number(cfg.current_rub ?? status.session_donations_rub ?? 0));
+      const target = Math.max(1, Number(cfg.target_rub || 5000));
+      const pct = Math.min(100, Math.round((current / target) * 100));
+      document.getElementById('goal-title').textContent = cfg.title || 'Цель донатов';
+      document.getElementById('goal-nums').textContent = `${fmtRub(current)} / ${fmtRub(target)}`;
+      document.getElementById('goal-fill').style.width = `${pct}%`;
+    }
+
+    function updateHud(status) {
+      if (!status) return;
+      const st = status.active_streamer || {};
+      document.documentElement.style.setProperty('--accent', st.accent_color || '#4285F4');
+
+      const logoEl = document.getElementById('hud-logo');
+      logoEl.src = LOGOS[st.id] || '/assets/gemini.png?v=2';
+      logoEl.alt = st.display_name || 'AI';
+      document.getElementById('hud-name').textContent = st.display_name || 'AI';
+
+      const timerEl = document.getElementById('hud-timer');
+      timerEl.textContent = fmtTimer(status.remaining_sec);
+      // Red when <= 10 minutes (600 seconds) remaining, crisp white otherwise
+      timerEl.classList.toggle('ending', Number(status.remaining_sec || 0) <= 600);
+
+      const lbEl = document.getElementById('hud-leaderboard');
+      if (lbEl) lbEl.style.display = status.leaderboard_enabled === false ? 'none' : '';
+
+      const board = document.getElementById('hud-board');
+      board.innerHTML = '';
+      const rawList = (status.leaderboard || []).map((row) => ({
+        ...row,
+        effective_rub: row.is_active ? Number(status.session_donations_rub || 0) : Number(row.donations_rub || 0),
+        has_score: !!(row.is_active || row.streamed),
+      }));
+      rawList.sort((a, b) => {
+        if (a.has_score !== b.has_score) return a.has_score ? -1 : 1;
+        if (a.has_score) return b.effective_rub - a.effective_rub;
+        return 0;
+      });
+
+      for (const row of rawList) {
+        const div = document.createElement('div');
+        div.className = 'lb-row' + (row.is_active ? ' active' : '');
+        if (row.accent_color) div.style.setProperty('--row-accent', row.accent_color);
+
+        const left = document.createElement('div');
+        left.className = 'lb-left';
+        const img = document.createElement('img');
+        img.className = 'lb-logo';
+        img.src = LOGOS[row.id] || '';
+        img.alt = '';
+        const name = document.createElement('span');
+        name.className = 'lb-name';
+        name.textContent = row.display_name;
+        left.appendChild(img);
+        left.appendChild(name);
+
+        const val = document.createElement('span');
+        if (row.is_active || row.streamed) {
+          val.className = 'lb-val';
+          val.textContent = fmtRub(row.effective_rub);
+        } else {
+          val.className = 'lb-val pending';
+          val.textContent = 'ещё не стримил';
+        }
+
+        div.appendChild(left);
+        div.appendChild(val);
+        board.appendChild(div);
+      }
+
+      updateDonationBar(status);
+      applyWidgetStyles(status.widget_styles);
+    }
+
+    let currentWidgetStyles = null;
+    const chatFeedMessages = [];
+
+    function applyWidgetStyles(ws) {
+      if (!ws) return;
+      currentWidgetStyles = ws;
+
+      // 1. Live Chat Widget appearance
+      const cw = ws.chat_widget || {};
+      const cfEl = document.getElementById('chat-feed-widget');
+      const cpos = ['bottom_left', 'top_left', 'bottom_right'].includes(cw.position) ? cw.position : 'bottom_left';
+      cfEl.className = `pos-${cpos}` + (cw.enabled ? ' show' : '');
+      if (cw.width) cfEl.style.width = `${cw.width}px`;
+      if (cw.height) cfEl.style.maxHeight = `${cw.height}px`;
+      if (cw.bg_color) cfEl.style.background = cw.bg_color;
+      if (cw.border_color) cfEl.style.borderColor = cw.border_color;
+      if (cw.border_radius !== undefined) cfEl.style.borderRadius = `${cw.border_radius}px`;
+
+      // 2. Optional custom CSS scoped to chat widget
+      document.getElementById('ai-custom-widget-css').textContent = cw.custom_css || '';
+      renderChatFeed();
+    }
+
+    function renderChatFeed() {
+      const cfEl = document.getElementById('chat-feed-widget');
+      const cw = (currentWidgetStyles && currentWidgetStyles.chat_widget) || {};
+      const maxMsgs = Math.max(3, Number(cw.max_messages || 8));
+      while (chatFeedMessages.length > maxMsgs) chatFeedMessages.shift();
+      cfEl.innerHTML = '';
+      for (const m of chatFeedMessages) {
+        const row = document.createElement('div');
+        row.className = 'cf-row';
+        if (cw.font_size) row.style.fontSize = `${cw.font_size}px`;
+        const au = document.createElement('span');
+        au.className = 'cf-author';
+        au.textContent = `${m.author || 'Зритель'}:`;
+        if (cw.author_color) au.style.color = cw.author_color;
+        const tx = document.createElement('span');
+        tx.className = 'cf-text';
+        tx.textContent = m.text || '';
+        if (cw.text_color) tx.style.color = cw.text_color;
+        row.appendChild(au);
+        row.appendChild(tx);
+        cfEl.appendChild(row);
+      }
+    }
+
+    function renderWidget(widgetId, htmlOrSpec, width = null, height = null, x = null, y = null) {
+      let html = htmlOrSpec;
+      if (htmlOrSpec && typeof htmlOrSpec === 'object') {
+        html = htmlOrSpec.html || '';
+        width = htmlOrSpec.width ?? width;
+        height = htmlOrSpec.height ?? height;
+        x = htmlOrSpec.x ?? x;
+        y = htmlOrSpec.y ?? y;
+      }
+      const key = String(widgetId || 'widget').replace(/[^a-zA-Z0-9_-]/g, '_');
+      let container = document.getElementById(`dyn-widget-${key}`) || document.getElementById(`slot-${key}`);
+      const hasCoords = (x !== null && x !== undefined) || (y !== null && y !== undefined);
+      if (!container || hasCoords) {
+        if (!container) {
+          container = document.createElement('div');
+          container.className = 'widget-slot';
+          container.id = `dyn-widget-${key}`;
+          document.getElementById('dynamic-widgets-layer').appendChild(container);
+        }
+      }
+      if (!html || !String(html).trim()) {
+        container.innerHTML = '';
+        if (container.id.startsWith('dyn-widget-')) container.remove();
+        else { container.style.width = ''; container.style.height = ''; }
+        return;
+      }
+      if (x !== null && x !== undefined) {
+        container.style.right = 'auto';
+        container.style.bottom = 'auto';
+        container.style.transform = 'none';
+        container.style.left = `${Math.max(0, Math.min(1880, Number(x)))}px`;
+      }
+      if (y !== null && y !== undefined) {
+        container.style.right = 'auto';
+        container.style.bottom = 'auto';
+        container.style.transform = 'none';
+        container.style.top = `${Math.max(0, Math.min(1040, Number(y)))}px`;
+      }
+      if (width) container.style.width = `${Math.max(120, Math.min(1800, Number(width)))}px`;
+      else if (container.id.startsWith('dyn-widget-') && !container.style.width) container.style.width = '380px';
+      if (height) container.style.height = `${Math.max(50, Math.min(1000, Number(height)))}px`;
+      else if (container.id.startsWith('dyn-widget-') && !container.style.height) container.style.height = '240px';
+
+      const iframe = document.createElement('iframe');
+      iframe.setAttribute('sandbox', 'allow-scripts');
+      iframe.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${STRICT_CSP}"><style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;font-family:'Segoe UI',system-ui,sans-serif;color:#fff;}</style></head><body>${html}</body></html>`;
+      container.innerHTML = '';
+      container.appendChild(iframe);
+    }
+
+    let bubbleTimer = null;
+    function showSubtitleBubble(text, durationSec, accent) {
+      const wrap = document.getElementById('speech-bubble-wrap');
+      const bubble = document.getElementById('speech-bubble');
+      const box = document.getElementById('speech-bubble-text');
+      if (accent) document.documentElement.style.setProperty('--accent', accent);
+      if (!text || !text.trim()) {
+        wrap.classList.remove('show');
+        return;
+      }
+      box.textContent = text;
+      // Auto-shrink font size on long stories so bubble height NEVER exceeds 25% of viewport height
+      const maxH = Math.floor(window.innerHeight * 0.25);
+      let fs = 36;
+      bubble.style.fontSize = `${fs}px`;
+      bubble.style.padding = '18px 30px';
+      while (bubble.scrollHeight > maxH && fs > 15) {
+        fs -= 2;
+        bubble.style.fontSize = `${fs}px`;
+        if (fs <= 24) bubble.style.padding = '14px 24px';
+      }
+      wrap.classList.add('show');
+      clearTimeout(bubbleTimer);
+      const ms = Math.max(2500, ((Number(durationSec) || 3) + 0.6) * 1000);
+      bubbleTimer = setTimeout(() => wrap.classList.remove('show'), ms);
+    }
+
+    function connectWs() {
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const ws = new WebSocket(`${proto}://${location.host}/ws/overlay`);
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'status') {
+          updateHud(msg.status);
+          if (msg.widgets) {
+            for (const [wid, spec] of Object.entries(msg.widgets)) {
+              renderWidget(wid, spec);
+            }
+          }
+        } else if (msg.type === 'widget_update') {
+          renderWidget(msg.id || msg.slot, msg.html, msg.width, msg.height, msg.x, msg.y);
+        } else if (msg.type === 'chat_message') {
+          if (msg.message) {
+            chatFeedMessages.push(msg.message);
+            renderChatFeed();
+          }
+        } else if (msg.type === 'subtitle') {
+          showSubtitleBubble(msg.text, msg.duration_sec, msg.accent_color);
+        }
+      };
+      ws.onclose = () => setTimeout(connectWs, 1500);
+    }
+    connectWs();
+  </script>
+</body>
+</html>

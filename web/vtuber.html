@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI Streamer — Live2D Stage</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    }
+    #stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+    }
+    #live2d-canvas, #fallback-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #fallback-canvas { display: none; }
+    #emotion-fx {
+      display: none !important;
+    }
+    #nameplate {
+      display: none !important;
+    }
+    .live-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent, #4285F4);
+      box-shadow: 0 0 12px var(--accent, #4285F4);
+    }
+    #subtitles {
+      display: none !important;
+    }
+    #audio-unlock {
+      position: absolute;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 10px 18px;
+      border-radius: 10px;
+      border: none;
+      background: #ef4444;
+      color: #fff;
+      font-weight: 700;
+      cursor: pointer;
+      display: none;
+      z-index: 20;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.45);
+    }
+  </style>
+  <!-- Local vendored Live2D Cubism 2 + Cubism 4 Core + PixiJS v6 + pixi-live2d-display (zero CDN failures!) -->
+  <script src="/assets/vendor/live2dcubismcore.min.js"></script>
+  <script src="/assets/vendor/live2d.min.js"></script>
+  <script src="/assets/vendor/pixi.min.js"></script>
+  <script src="/assets/vendor/pixi-live2d-display.min.js"></script>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="live2d-canvas"></canvas>
+    <canvas id="fallback-canvas"></canvas>
+    <div id="emotion-fx"></div>
+    <div id="nameplate">
+      <span class="live-dot"></span>
+      <span id="streamer-name">AI Streamer</span>
+    </div>
+    <div id="subtitles"></div>
+    <button id="audio-unlock">Кликни, чтобы включить звук Piper TTS</button>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const showSubs = params.get('subs') !== '0';
+    const showName = params.get('name') !== '0';
+    if (!showName) document.getElementById('nameplate').style.display = 'none';
+
+    const state = {
+      streamer: { id: 'gemini', display_name: 'Gemini', accent_color: '#4285F4', secondary_color: '#9B72CB' },
+      emotion: 'neutral',
+      mouthOpen: 0,
+      headEnergy: 0,
+      speaking: false,
+      live2dReady: false,
+      live2dModel: null,
+      pixiApp: null,
+      currentModelUrl: '',
+      queue: [],
+      isPlaying: false,
+      activeAudio: null,
+      activeFrames: [],
+      speechStartedAt: 0,
+    };
+
+    const EMOTION_ICONS = {
+      neutral: '',
+      happy: '✨',
+      hype: '🔥',
+      shocked: '😱',
+      angry: '💢',
+      sad: '💧',
+      smug: '😏',
+    };
+
+    // --- Web Audio API for frame-accurate lip-sync ---
+    let audioCtx = null;
+    let analyser = null;
+    let freqData = null;
+
+    function ensureAudioContext() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AC();
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.55;
+        freqData = new Uint8Array(analyser.frequencyBinCount);
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {
+          document.getElementById('audio-unlock').style.display = 'block';
+        });
+      }
+      return audioCtx;
+    }
+
+    document.getElementById('audio-unlock').addEventListener('click', () => {
+      ensureAudioContext();
+      document.getElementById('audio-unlock').style.display = 'none';
+    });
+
+    // --- Live2D Initialization (PixiJS + pixi-live2d-display) ---
+    function initPixi() {
+      if (state.pixiApp || !window.PIXI) return;
+      state.pixiApp = new PIXI.Application({
+        view: document.getElementById('live2d-canvas'),
+        autoStart: true,
+        resizeTo: window,
+        backgroundAlpha: 0,
+        antialias: true,
+      });
+    }
+
+    async function loadLive2DModel(primaryUrl, fallbackUrl) {
+      initPixi();
+      const candidates = [primaryUrl, fallbackUrl].filter(Boolean);
+      const Live2DModel = window.PIXI && window.PIXI.live2d && window.PIXI.live2d.Live2DModel;
+      if (!Live2DModel || !state.pixiApp || candidates.length === 0) {
+        enableFallbackCanvas();
+        return;
+      }
+
+      for (const url of candidates) {
+        if (url === state.currentModelUrl && state.live2dModel) return;
+        try {
+          // Verify local model exists before asking Pixi to parse
+          if (url.startsWith('/')) {
+            const probe = await fetch(url, { method: 'HEAD' });
+            if (!probe.ok) continue;
+          }
+          const model = await Live2DModel.from(url, { autoInteract: false });
+          if (state.live2dModel) {
+            state.pixiApp.stage.removeChild(state.live2dModel);
+            state.live2dModel.destroy();
+          }
+          state.live2dModel = model;
+          state.currentModelUrl = url;
+          state.live2dReady = true;
+
+          // Smooth lip-sync & gentle additive head sway (no sudden angle snapping!)
+          if (model.internalModel && typeof model.internalModel.on === 'function') {
+            model.internalModel.on('beforeModelUpdate', () => {
+              const core = model.internalModel.coreModel;
+              const now = performance.now();
+              const mouth = state.mouthOpen;
+              setLive2DParam(core, ['ParamMouthOpenY', 'PARAM_MOUTH_OPEN_Y'], mouth);
+              const smile = (state.emotion === 'happy' || state.emotion === 'hype') ? 0.85 : (state.emotion === 'sad' ? -0.5 : 0.2);
+              setLive2DParam(core, ['ParamMouthForm', 'PARAM_MOUTH_FORM'], smile);
+
+              // Optional upward/downward gaze bias (e.g. fish looking bottom-up toward content)
+              const angleYBias = Number(state.streamer.live2d_angle_y_bias || 0);
+              if (angleYBias !== 0) {
+                setLive2DParam(core, ['ParamAngleY', 'PARAM_ANGLE_Y'], angleYBias);
+                setLive2DParam(core, ['ParamAngleY2'], angleYBias * 0.5);
+              }
+
+              // Gentle additive head motion driven by heavily smoothed speech energy
+              const e = state.headEnergy;
+              if (e > 0.005) {
+                addLive2DParam(core, ['ParamAngleZ', 'PARAM_ANGLE_Z'], Math.sin(now / 650) * (e * 5.0));
+                addLive2DParam(core, ['ParamAngleY', 'PARAM_ANGLE_Y'], Math.sin(now / 420) * (e * 3.5));
+                addLive2DParam(core, ['ParamBodyAngleZ', 'PARAM_BODY_ANGLE_Z'], Math.sin(now / 850) * (e * 2.2));
+              }
+            });
+          }
+
+          state.pixiApp.stage.addChild(model);
+          calibrateMouthMeshAmplifier(model);
+          layoutLive2D();
+          document.getElementById('live2d-canvas').style.display = 'block';
+          document.getElementById('fallback-canvas').style.display = 'none';
+          console.log('[Live2D] Loaded model:', url);
+          return;
+        } catch (err) {
+          console.warn('[Live2D] Failed candidate:', url, err);
+        }
+      }
+      enableFallbackCanvas();
+    }
+
+    function calibrateMouthMeshAmplifier(model) {
+      try {
+        const internal = model && model.internalModel;
+        const core = internal && internal.coreModel;
+        const raw = core && core._model;
+        if (!raw || !raw.drawables || !raw.drawables.vertexPositions || !raw.parameters) return;
+
+        // Snapshot all drawable vertices at ParamMouthOpenY = 0 vs 1 to isolate exact mouth vertices
+        setLive2DParam(core, ['ParamMouthOpenY', 'PARAM_MOUTH_OPEN_Y'], 0.0);
+        core.update();
+        const vpos = raw.drawables.vertexPositions;
+        const base0 = vpos.map((arr) => new Float32Array(arr));
+
+        setLive2DParam(core, ['ParamMouthOpenY', 'PARAM_MOUTH_OPEN_Y'], 1.0);
+        core.update();
+        const deltas = [];
+        for (let d = 0; d < vpos.length; d++) {
+          const a0 = base0[d];
+          const a1 = vpos[d];
+          if (!a0 || !a1 || a0.length !== a1.length) continue;
+          for (let i = 0; i < a1.length; i += 2) {
+            const dx = a1[i] - a0[i];
+            const dy = a1[i + 1] - a0[i + 1];
+            if (Math.abs(dx) + Math.abs(dy) > 0.0004) {
+              deltas.push({ d, ix: i, iy: i + 1, dx, dy });
+            }
+          }
+        }
+        setLive2DParam(core, ['ParamMouthOpenY', 'PARAM_MOUTH_OPEN_Y'], 0.0);
+        core.update();
+
+        model._mouthDeltas = deltas;
+        console.log('[Live2D] Calibrated mouth mesh vertices:', deltas.length);
+
+        if (deltas.length > 0 && !core._mouthAmpPatched) {
+          const origUpdate = core.update.bind(core);
+          core.update = function () {
+            origUpdate();
+            const amp = Number(state.streamer.live2d_mouth_mesh_amp || 1.0);
+            if (amp > 1.01 && state.mouthOpen > 0.004 && model._mouthDeltas) {
+              const extra = (amp - 1.0) * state.mouthOpen;
+              const livePos = core._model.drawables.vertexPositions;
+              const list = model._mouthDeltas;
+              for (let k = 0; k < list.length; k++) {
+                const it = list[k];
+                const arr = livePos[it.d];
+                arr[it.ix] += it.dx * extra;
+                arr[it.iy] += it.dy * extra;
+              }
+            }
+          };
+          core._mouthAmpPatched = true;
+        }
+      } catch (err) {
+        console.warn('[Live2D] Mouth mesh amplifier skipped:', err);
+      }
+    }
+
+    function layoutLive2D() {
+      const m = state.live2dModel;
+      if (!m) return;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      // Bust / chest-up framing (cropped cleanly above the waist)
+      const baseH = m.internalModel ? (m.internalModel.originalHeight || m.height) : m.height;
+      const baseW = m.internalModel ? (m.internalModel.originalWidth || m.width) : m.width;
+      const zoom = Number(state.streamer.live2d_zoom || 2.55);
+      const offsetY = Number(state.streamer.live2d_offset_y || 0.49);
+      const anchorY = Number(state.streamer.live2d_anchor_y ?? 0.19);
+      const flipX = !!state.streamer.live2d_flip_x;
+      const rotDeg = Number(state.streamer.live2d_rotation_deg || 0);
+      const scale = Math.min((h / baseH) * zoom, (w / baseW) * (zoom * 1.15));
+      state.baseScale = scale;
+      state.flipX = flipX;
+      m.scale.set(flipX ? -scale : scale, scale);
+      m.rotation = (rotDeg * Math.PI) / 180;
+      m.anchor.set(0.5, anchorY);
+      m.x = w * 0.5;
+      m.y = h * offsetY;
+    }
+    window.addEventListener('resize', () => {
+      layoutLive2D();
+      resizeFallback();
+    });
+
+    function setLive2DParam(core, names, value) {
+      if (!core) return;
+      for (const id of names) {
+        try {
+          // Direct Cubism 4 Float32Array parameter write (100% reliable in pixi-live2d-display)
+          if (core._model && core._model.parameters && core._model.parameters.ids) {
+            const idx = core._model.parameters.ids.indexOf(id);
+            if (idx >= 0) {
+              core._model.parameters.values[idx] = value;
+              return;
+            }
+          }
+          if (typeof core.getParameterIndex === 'function' && typeof core.setParameterValueByIndex === 'function') {
+            const idx = core.getParameterIndex(id);
+            if (idx >= 0) {
+              core.setParameterValueByIndex(idx, value);
+              return;
+            }
+          }
+          if (typeof core.setParamFloat === 'function') {
+            core.setParamFloat(id, value);
+            return;
+          }
+        } catch (_) {}
+      }
+    }
+
+    function addLive2DParam(core, names, delta) {
+      if (!core) return;
+      for (const id of names) {
+        try {
+          if (core._model && core._model.parameters && core._model.parameters.ids) {
+            const idx = core._model.parameters.ids.indexOf(id);
+            if (idx >= 0) {
+              core._model.parameters.values[idx] += delta;
+              return;
+            }
+          }
+          if (typeof core.addParameterValueById === 'function') {
+            core.addParameterValueById(id, delta);
+            return;
+          }
+        } catch (_) {}
+      }
+    }
+
+    // --- Procedural Anime VTuber Fallback Rig (never blank!) ---
+    const fbCanvas = document.getElementById('fallback-canvas');
+    const fbCtx = fbCanvas.getContext('2d');
+    let fbBlink = 1.0;
+    let nextBlinkAt = performance.now() + 2600;
+
+    function enableFallbackCanvas() {
+      state.live2dReady = false;
+      document.getElementById('live2d-canvas').style.display = 'none';
+      fbCanvas.style.display = 'block';
+      resizeFallback();
+    }
+
+    function resizeFallback() {
+      fbCanvas.width = window.innerWidth * devicePixelRatio;
+      fbCanvas.height = window.innerHeight * devicePixelRatio;
+    }
+
+    function drawFallbackAvatar(now) {
+      if (state.live2dReady) return;
+      const ctx = fbCtx;
+      const dpr = devicePixelRatio;
+      const w = fbCanvas.width;
+      const h = fbCanvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      // Blink timer
+      if (now > nextBlinkAt) {
+        fbBlink = 0.08;
+        if (now > nextBlinkAt + 140) {
+          fbBlink = 1.0;
+          nextBlinkAt = now + 2200 + Math.random() * 2800;
+        }
+      }
+
+      const cx = w * 0.5;
+      const cy = h * 0.50;
+      const r = Math.min(w, h) * 0.25;
+      const bob = Math.sin(now / 520) * (r * 0.04) - state.mouthOpen * (r * 0.08);
+      const accent = state.streamer.accent_color || '#4285F4';
+      const secondary = state.streamer.secondary_color || '#9B72CB';
+
+      ctx.save();
+      ctx.translate(cx, cy + bob);
+
+      // Aura glow behind character
+      const grad = ctx.createRadialGradient(0, 0, r * 0.4, 0, 0, r * 1.45);
+      grad.addColorStop(0, accent + '66');
+      grad.addColorStop(0.6, secondary + '22');
+      grad.addColorStop(1, 'transparent');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.45, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Shoulders / hoodie
+      ctx.fillStyle = '#141927';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 4 * dpr;
+      ctx.beginPath();
+      ctx.ellipse(0, r * 1.12, r * 0.88, r * 0.56, 0, Math.PI, 0, false);
+      ctx.fill();
+      ctx.stroke();
+
+      // Headphones band
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 10 * dpr;
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.05, r * 0.92, Math.PI * 1.05, Math.PI * 1.95);
+      ctx.stroke();
+
+      // Head
+      ctx.fillStyle = '#fde6d8';
+      ctx.strokeStyle = '#2d2336';
+      ctx.lineWidth = 4 * dpr;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Hair bangs
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.14, r * 0.80, Math.PI * 1.02, Math.PI * 1.98);
+      ctx.lineTo(r * 0.65, -r * 0.12);
+      ctx.lineTo(r * 0.35, -r * 0.32);
+      ctx.lineTo(r * 0.1, -r * 0.08);
+      ctx.lineTo(-r * 0.18, -r * 0.30);
+      ctx.lineTo(-r * 0.48, -r * 0.10);
+      ctx.closePath();
+      ctx.fill();
+
+      // Eyes
+      const eyeY = r * 0.04;
+      const eyeX = r * 0.28;
+      const eyeH = r * 0.14 * (state.emotion === 'happy' ? 0.55 : fbBlink);
+      for (const dir of [-1, 1]) {
+        ctx.fillStyle = '#1e1b2e';
+        ctx.beginPath();
+        ctx.ellipse(dir * eyeX, eyeY, r * 0.11, Math.max(3 * dpr, eyeH), 0, 0, Math.PI * 2);
+        ctx.fill();
+        if (eyeH > r * 0.05) {
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(dir * eyeX - r * 0.03, eyeY - r * 0.04, r * 0.035, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Blush
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.42, r * 0.22, r * 0.11, r * 0.06, 0, 0, Math.PI * 2);
+      ctx.ellipse(r * 0.42, r * 0.22, r * 0.11, r * 0.06, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Animated Mouth driven by Piper RMS volume
+      const mOpen = Math.max(0.05, Math.min(1.0, state.mouthOpen));
+      ctx.fillStyle = '#be123c';
+      ctx.strokeStyle = '#3b0764';
+      ctx.lineWidth = 3 * dpr;
+      ctx.beginPath();
+      if (mOpen < 0.12) {
+        ctx.arc(0, r * 0.32, r * 0.12, 0.15 * Math.PI, 0.85 * Math.PI);
+        ctx.stroke();
+      } else {
+        ctx.ellipse(0, r * 0.36, r * (0.11 + mOpen * 0.06), r * (0.04 + mOpen * 0.15), 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    // --- Animation loop (60fps silky-smooth Piper lip-sync) ---
+    function tick(now) {
+      let targetMouth = 0;
+      if (state.speaking) {
+        if (state.activeFrames && state.activeFrames.length > 0) {
+          const elapsed = state.activeAudio
+            ? (state.activeAudio.currentTime || ((now - state.speechStartedAt) / 1000))
+            : ((now - state.speechStartedAt) / 1000);
+          const fpos = elapsed * 30;
+          const i0 = Math.floor(fpos);
+          const i1 = Math.min(state.activeFrames.length - 1, i0 + 1);
+          const frac = fpos - i0;
+          if (i0 >= 0 && i0 < state.activeFrames.length) {
+            targetMouth = state.activeFrames[i0] * (1 - frac) + state.activeFrames[i1] * frac;
+          }
+        } else {
+          targetMouth = 0.25 + 0.55 * Math.abs(Math.sin(now / 120));
+        }
+      }
+      // Asymmetric smoothing + per-model mouth gain (makes fish/mascots open much wider)
+      const gain = Number(state.streamer.live2d_mouth_gain || 1.35);
+      const maxMouth = Number(state.streamer.live2d_mouth_max || 1.0);
+      const shaped = gain >= 2.5 ? Math.pow(Math.max(0, targetMouth), 0.45) : targetMouth;
+      const boosted = Math.min(maxMouth, shaped * gain);
+      const alpha = boosted > state.mouthOpen ? 0.52 : 0.18;
+      state.mouthOpen = state.mouthOpen + (boosted - state.mouthOpen) * alpha;
+      if (state.mouthOpen < 0.004) state.mouthOpen = 0;
+
+      // Subtle talking bounce for small-mouth mascots (e.g. fish) so speaking is super expressive
+      if (state.live2dReady && state.live2dModel && state.baseScale && gain >= 2.5) {
+        const stretch = 1.0 + state.mouthOpen * 0.055;
+        state.live2dModel.scale.set(
+          state.flipX ? -state.baseScale : state.baseScale,
+          state.baseScale * stretch
+        );
+      }
+
+      // Very smooth head energy so head tilt glides instead of jittering
+      const targetEnergy = state.speaking ? 1.0 : 0.0;
+      state.headEnergy = state.headEnergy + (targetEnergy - state.headEnergy) * 0.06;
+
+      if (!state.live2dReady) {
+        drawFallbackAvatar(now);
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+
+    // --- Speech Queue & Audio Playback ---
+    function applyEmotion(emotion) {
+      state.emotion = emotion || 'neutral';
+      const fx = document.getElementById('emotion-fx');
+      const icon = EMOTION_ICONS[state.emotion] || '';
+      if (icon) {
+        fx.textContent = icon;
+        fx.classList.add('show');
+        clearTimeout(fx._timer);
+        fx._timer = setTimeout(() => fx.classList.remove('show'), 3200);
+      } else {
+        fx.classList.remove('show');
+      }
+      if (state.live2dReady && state.live2dModel) {
+        try {
+          if (state.emotion === 'hype' || state.emotion === 'happy') {
+            state.live2dModel.motion('TapBody').catch(() => {});
+          }
+        } catch (_) {}
+      }
+    }
+
+    function applyStreamerProfile(profile) {
+      if (!profile) return;
+      state.streamer = profile;
+      document.documentElement.style.setProperty('--accent', profile.accent_color || '#4285F4');
+      document.getElementById('streamer-name').textContent = profile.display_name || profile.id;
+      loadLive2DModel(profile.resolved_live2d_model || profile.live2d_model, profile.live2d_fallback_url);
+    }
+
+    async function processQueue() {
+      if (state.isPlaying || state.queue.length === 0) return;
+      state.isPlaying = true;
+      const item = state.queue.shift();
+      applyEmotion(item.emotion);
+
+      const subEl = document.getElementById('subtitles');
+      if (showSubs && item.text) {
+        subEl.textContent = item.text;
+        subEl.classList.add('visible');
+      }
+
+      if (item.audio_url) {
+        const lipSync = item.lip_sync !== false;
+        state.activeFrames = lipSync && Array.isArray(item.mouth_frames) ? item.mouth_frames : [];
+        state.speechStartedAt = performance.now();
+        await new Promise((resolve) => {
+          const el = new Audio(item.audio_url);
+          el.volume = 1.0;
+          state.activeAudio = el;
+          state.speaking = lipSync;
+          const finish = () => {
+            state.speaking = false;
+            state.activeAudio = null;
+            state.activeFrames = [];
+            resolve();
+          };
+          el.onended = finish;
+          el.onerror = finish;
+          el.play().catch((err) => {
+            console.warn('[Audio play blocked]', err);
+            document.getElementById('audio-unlock').style.display = 'block';
+            setTimeout(finish, Math.max(1500, (item.duration_sec || 2.5) * 1000));
+          });
+        });
+      } else {
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+
+      if (state.queue.length === 0) {
+        subEl.classList.remove('visible');
+      }
+      sendWs({ type: 'speak_done', clip_id: item.clip_id });
+      state.isPlaying = false;
+      processQueue();
+    }
+
+    // --- WebSocket Connection ---
+    let ws = null;
+    function sendWs(obj) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(obj));
+      }
+    }
+
+    function connectWs() {
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      ws = new WebSocket(`${proto}://${location.host}/ws/vtuber`);
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'init' || msg.type === 'streamer_changed') {
+          applyStreamerProfile(msg.streamer);
+        } else if (msg.type === 'speak') {
+          state.queue.push(msg);
+          processQueue();
+        } else if (msg.type === 'emotion') {
+          applyEmotion(msg.emotion);
+        } else if (msg.type === 'clear_speech') {
+          state.queue = [];
+        }
+      };
+      ws.onclose = () => setTimeout(connectWs, 1500);
+    }
+
+    connectWs();
+  </script>
+</body>
+</html>

@@ -1,0 +1,1007 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI Streamer — Studio Control</title>
+  <style>
+    :root {
+      --bg: #090b10;
+      --panel: #11151f;
+      --surface: #171c29;
+      --surface-hover: #1e2536;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --text: #f1f5f9;
+      --muted: #8b97ad;
+      --accent: #4285F4;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(circle at 12% 0%, rgba(66,133,244,0.09), transparent 36%), var(--bg);
+      color: var(--text);
+      font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Top Bar */
+    .topbar {
+      height: 60px;
+      padding: 0 22px;
+      background: rgba(13, 16, 24, 0.9);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 40;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand img {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: #0d111a;
+      padding: 3px;
+      border: 1px solid var(--border-strong);
+    }
+    .brand-title {
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+    }
+    .brand-sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .status-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .chip .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #475569;
+    }
+    .chip.ok { color: #86efac; border-color: rgba(34,197,94,0.35); background: rgba(34,197,94,0.08); }
+    .chip.ok .dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .chip.live { color: #fecaca; border-color: rgba(239,68,68,0.45); background: rgba(239,68,68,0.12); }
+    .chip.live .dot { background: var(--red); box-shadow: 0 0 8px var(--red); }
+
+    .panic-btn {
+      padding: 9px 18px;
+      border-radius: 10px;
+      border: 1px solid rgba(239,68,68,0.6);
+      background: linear-gradient(180deg, #b91c1c, #991b1b);
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .panic-btn:hover { background: linear-gradient(180deg, #dc2626, #b91c1c); }
+    .panic-btn.active {
+      background: #ef4444;
+      box-shadow: 0 0 24px rgba(239,68,68,0.55);
+      animation: pulse 1s infinite;
+    }
+    @keyframes pulse { 50% { opacity: 0.72; } }
+
+    /* Main Container */
+    .main {
+      max-width: 1460px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 18px 22px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      flex: 1;
+    }
+
+    /* Hero Broadcast Strip */
+    .hero {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px 20px;
+      display: grid;
+      grid-template-columns: auto 1px auto 1px 1fr;
+      align-items: center;
+      gap: 22px;
+    }
+    .divider { height: 46px; background: var(--border); }
+    .metric-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--muted);
+      margin-bottom: 3px;
+    }
+    .timer-val {
+      font-size: 34px;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+      color: #fbbf24;
+      line-height: 1;
+    }
+    .money-val {
+      font-size: 34px;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+      color: #4ade80;
+      line-height: 1;
+    }
+    .hero-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Buttons & Inputs */
+    .btn {
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 9px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    .btn:hover { background: var(--surface-hover); border-color: rgba(255,255,255,0.22); }
+    .btn.primary { background: #3b66f5; border-color: transparent; color: #fff; }
+    .btn.primary:hover { background: #4c74f7; }
+    .btn.green { background: #16a34a; border-color: transparent; color: #fff; }
+    .btn.green:hover { background: #22c55e; }
+    .btn.amber { background: #d97706; border-color: transparent; color: #fff; }
+    .btn.amber:hover { background: #f59e0b; }
+    .btn.sm { height: 30px; padding: 0 10px; font-size: 12px; }
+
+    input[type="text"], input[type="password"], input[type="number"] {
+      height: 36px;
+      background: #0b0e16;
+      border: 1px solid var(--border-strong);
+      border-radius: 9px;
+      color: var(--text);
+      padding: 0 12px;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    input:focus { border-color: var(--accent); }
+
+    /* Workspace 2-Column */
+    .workspace {
+      display: grid;
+      grid-template-columns: 540px 1fr;
+      gap: 16px;
+      flex: 1;
+      min-height: 520px;
+    }
+    @media (max-width: 1080px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 4px;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(0,0,0,0.18);
+    }
+    .tab-btn {
+      flex: 1;
+      height: 34px;
+      border-radius: 8px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.12s;
+    }
+    .tab-btn:hover { color: var(--text); background: rgba(255,255,255,0.04); }
+    .tab-btn.active { background: var(--surface-hover); color: #fff; box-shadow: inset 0 0 0 1px var(--border-strong); }
+
+    .tab-pane { display: none; padding: 16px; flex-direction: column; gap: 16px; overflow-y: auto; }
+    .tab-pane.active { display: flex; }
+
+    .section-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+
+    /* 4 AI Streamer Cards */
+    .ai-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+    .ai-card {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      cursor: pointer;
+      transition: all 0.15s;
+      text-align: left;
+      color: var(--text);
+    }
+    .ai-card:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+    .ai-card.active {
+      border-color: var(--card-accent, #3b66f5);
+      background: rgba(59, 102, 245, 0.12);
+      box-shadow: 0 0 0 1px var(--card-accent, #3b66f5);
+    }
+    .ai-card img {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: #0b0e16;
+      padding: 4px;
+      object-fit: contain;
+    }
+    .ai-card .name { font-size: 13.5px; font-weight: 700; }
+    .ai-card .meta { font-size: 11px; color: var(--muted); }
+
+    .row { display: flex; gap: 8px; align-items: center; }
+    .grow { flex: 1; min-width: 0; }
+
+    /* Leaderboard Rows */
+    .lb-item {
+      display: grid;
+      grid-template-columns: 28px 84px 90px 1fr 48px 36px;
+      gap: 7px;
+      align-items: center;
+      padding: 8px 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin-bottom: 8px;
+    }
+    .lb-item img { width: 24px; height: 24px; object-fit: contain; }
+    .lb-item label { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 5px; cursor: pointer; }
+
+    /* OBS URL rows */
+    .obs-link {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 9px 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin-bottom: 8px;
+      font-size: 12.5px;
+    }
+    .obs-link code { color: #93c5fd; font-family: Consolas, monospace; font-size: 11.5px; }
+
+    /* Live Feed (Right Column) */
+    .feed-head {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      background: rgba(0,0,0,0.18);
+    }
+    .filter-pills { display: flex; gap: 6px; }
+    .fpill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .fpill.active { background: var(--surface-hover); color: #fff; border-color: var(--border-strong); }
+
+    #feed {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 620px;
+    }
+    .event-item {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #0d1018;
+      border: 1px solid var(--border);
+      border-left: 3px solid #475569;
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .event-item.ai { border-left-color: #60a5fa; }
+    .event-item.donation { border-left-color: #fbbf24; background: rgba(245,158,11,0.07); }
+    .event-item.tool, .event-item.widget, .event-item.page { border-left-color: #34d399; }
+    .event-item.error, .event-item.panic { border-left-color: #ef4444; background: rgba(239,68,68,0.08); }
+    .event-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 3px;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img id="top-logo" src="/assets/gemini.png" alt="AI" />
+      <div>
+        <div class="brand-title">AI STREAMER STUDIO</div>
+        <div class="brand-sub" id="top-sub">Gemini · Голос: irina</div>
+      </div>
+    </div>
+
+    <div class="status-strip">
+      <div class="chip" id="chip-live"><span class="dot"></span><span id="chip-live-txt">ОЖИДАНИЕ</span></div>
+      <div class="chip" id="chip-obs"><span class="dot"></span><span>OBS</span></div>
+      <div class="chip" id="chip-browser"><span class="dot"></span><span>Браузер</span></div>
+      <div class="chip" id="chip-da"><span class="dot"></span><span>DA</span></div>
+      <div class="chip" id="chip-yt"><span class="dot"></span><span>YT</span></div>
+      <button class="panic-btn" id="panic-btn" onclick="togglePanic()">ЗАГЛУШКА OBS</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <!-- Broadcast Strip -->
+    <section class="hero">
+      <div>
+        <div class="metric-label">Осталось эфира</div>
+        <div class="timer-val" id="stat-timer">90:00</div>
+      </div>
+      <div class="divider"></div>
+      <div>
+        <div class="metric-label">Собрано за стрим</div>
+        <div class="money-val" id="stat-money">0 ₽</div>
+      </div>
+      <div class="divider"></div>
+      <div class="hero-actions">
+        <button class="btn green" onclick="api('/api/stream/start')">▶ Старт 90м</button>
+        <button class="btn amber" onclick="api('/api/stream/pause')">⏸ Пауза</button>
+        <button class="btn primary" onclick="api('/api/stream/trigger_turn')">⚡ Пнуть ИИ</button>
+        <button class="btn" onclick="api('/api/stream/finish')">🏆 Сохранить счёт</button>
+        <button class="btn" onclick="resetTestDonations()" title="Обнулить тестовые донаты и очередь видео без сброса таймера">🧹 Сбросить донаты</button>
+        <button class="btn" onclick="clearAiWidgets()" title="Очистить все самописные виджеты ИИ на экране">🧹 Сбросить виджеты</button>
+        <button class="btn" onclick="api('/api/stream/reset')">↺ Сброс</button>
+      </div>
+    </section>
+
+    <!-- 2-Column Workspace -->
+    <section class="workspace">
+      <!-- Left: Tabbed Control Panel -->
+      <div class="card">
+        <div class="tabs">
+          <button class="tab-btn active" onclick="switchTab('live', this)">Эфир и тест</button>
+          <button class="tab-btn" onclick="switchTab('board', this)">Лидерборд и донаты</button>
+          <button class="tab-btn" onclick="switchTab('setup', this)">OBS и эфир</button>
+        </div>
+
+        <!-- Tab 1: Live & Simulators -->
+        <div class="tab-pane active" id="tab-live">
+          <div>
+            <div class="section-title">Активный ИИ-стример</div>
+            <div class="ai-grid">
+              <button class="ai-card" id="card-gemini" style="--card-accent:#4285F4" onclick="selectStreamer('gemini')">
+                <img src="/assets/gemini.png" alt="Gemini" />
+                <div><div class="name">Gemini</div><div class="meta">Antigravity · irina</div></div>
+              </button>
+              <button class="ai-card" id="card-claude" style="--card-accent:#D97757" onclick="selectStreamer('claude')">
+                <img src="/assets/claude.png" alt="Claude" />
+                <div><div class="name">Claude</div><div class="meta">Cursor · dmitri</div></div>
+              </button>
+              <button class="ai-card" id="card-gpt" style="--card-accent:#10A37F" onclick="selectStreamer('gpt')">
+                <img src="/assets/gpt.png" alt="ChatGPT" />
+                <div><div class="name">ChatGPT</div><div class="meta">Codex CLI · denis</div></div>
+              </button>
+              <button class="ai-card" id="card-deepseek" style="--card-accent:#4D6BFE" onclick="selectStreamer('deepseek')">
+                <img src="/assets/deepseek.png" alt="DeepSeek" />
+                <div><div class="name">DeepSeek</div><div class="meta">Harness · ruslan</div></div>
+              </button>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--muted);cursor:pointer;">
+              <input type="checkbox" id="mock-toggle" onchange="onMockToggle()" />
+              Режим MockLLM (быстрый тест без траты токенов)
+            </label>
+            <div class="row" style="margin-top:10px;">
+              <span style="font-size:12px;color:var(--muted);">Время стрима (мин):</span>
+              <input type="number" id="stream-duration-min" value="90" min="1" max="600" style="width:76px" />
+              <button class="btn sm" onclick="saveStreamDuration()">Задать</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-title">Ссылка на YouTube-стрим (чат для ИИ + OBS Stream_Chat)</div>
+            <div class="row" style="margin-bottom:6px;">
+              <input type="text" class="grow" id="yt-live-url" placeholder="Вставь ссылку на закрытый/открытый стрим (youtube.com/live/...) или @канал" />
+              <button class="btn green sm" onclick="connectYoutubeStream()">Подключить</button>
+              <button class="btn sm" onclick="autoConnectChannel()" title="Автоматически искать активный открытый стрим на канале">🔍 Авто</button>
+            </div>
+            <div id="yt-live-status" style="font-size:12px;color:var(--muted);">YouTube чат: не подключён (на открытом стриме ищет сам по каналу)</div>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--text);cursor:pointer;">
+              <input type="checkbox" id="obs-hide-chat-header" checked onchange="toggleObsChatHeader()" />
+              <span>Скрывать шапку чата YouTube <span style="color:var(--muted);">(сними → в OBS «Взаимодействовать» → «Все сообщения» → поставь обратно)</span></span>
+            </label>
+          </div>
+
+          <div>
+            <div class="section-title">Симулятор доната</div>
+            <div class="row" style="margin-bottom:8px;">
+              <input type="text" id="sim-sender" value="БратанИзЧата" style="width:140px" />
+              <input type="number" id="sim-amount" value="500" style="width:90px" />
+              <button class="btn amber grow" onclick="simDonation()">Кинуть донат</button>
+              <button class="btn sm" onclick="resetTestDonations()" title="Сбросить тестовые донаты на 0 ₽">0 ₽</button>
+            </div>
+            <input type="text" id="sim-msg" style="width:100%" value="Здарова! Обогнать Клода!" placeholder="Текст доната (можно со ссылкой YouTube / TikTok / Instagram)" />
+          </div>
+
+          <div>
+            <div class="section-title">Тест чата и голоса Piper + Live2D</div>
+            <div class="row" style="margin-bottom:8px;">
+              <input type="text" class="grow" id="sim-chat" placeholder="Написать от зрителя в чат..." />
+              <button class="btn" onclick="simChat()">В чат</button>
+            </div>
+            <div class="row">
+              <input type="text" class="grow" id="tts-text" value="Йоу, чат! Проверка Live2D и голоса Пайпер!" />
+              <button class="btn primary" onclick="testTts()">Озвучить</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-title">Очередь видео из донатов (Whisper + порог) и контекст LLM</div>
+            <div class="row" style="margin-bottom:8px;">
+              <span style="font-size:12px;color:var(--muted);">Порог ₽:</span>
+              <input type="number" id="vid-min-rub" value="100" style="width:88px" />
+              <button class="btn sm" onclick="saveVideoPrice()">Задать</button>
+              <button class="btn sm primary" onclick="api('/api/video/next', {safe_preview:true})">▶ След. видео</button>
+              <button class="btn sm" onclick="api('/api/video/skip')">⏭ Скип</button>
+            </div>
+            <div id="vid-queue-info" style="font-size:12px;color:var(--muted);margin-bottom:8px;">Очередь видео пуста · порог: 100 ₽</div>
+            <div class="row">
+              <span id="ctx-info" style="font-size:12px;color:var(--muted);" class="grow">Контекст: 0 / 100 000 ток</span>
+              <button class="btn sm" onclick="api('/api/context/compact')">Компакт сейчас</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-title">Музыка — ТОЛЬКО Epidemic Sound (фоновая вкладка Chromium)</div>
+            <div class="row" style="margin-bottom:8px;">
+              <input type="text" class="grow" id="ep-query" value="lofi chill" placeholder="Запрос на Epidemic Sound (жанр, трек, настроение)..." />
+              <button class="btn primary sm" onclick="playEpidemic()">▶ Включить</button>
+              <button class="btn sm" onclick="controlEpidemic('next')">⏭</button>
+              <button class="btn sm" onclick="controlEpidemic('pause')">⏸</button>
+            </div>
+            <div class="row" style="flex-wrap:wrap;margin-bottom:6px;">
+              <button class="btn sm" onclick="playEpidemic('lofi chill')">lofi</button>
+              <button class="btn sm" onclick="playEpidemic('synthwave')">synthwave</button>
+              <button class="btn sm" onclick="playEpidemic('phonk')">phonk</button>
+              <button class="btn sm" onclick="playEpidemic('hype electronic')">hype</button>
+              <button class="btn sm" onclick="playEpidemic('epic cinematic')">epic</button>
+              <button class="btn sm" onclick="runVision()">👁 Vision</button>
+              <button class="btn sm amber" onclick="api('/api/browser/login_epidemic')">🔑 Войти в ES (Google)</button>
+              <button class="btn sm" onclick="api('/api/browser/finish_login')">🔒 Готово</button>
+            </div>
+            <div id="ep-status" style="font-size:12px;color:var(--muted);">Epidemic Sound: не играет</div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Competition Leaderboard -->
+        <div class="tab-pane" id="tab-board">
+          <div>
+            <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+              <div class="section-title" style="margin:0;">Счёт и статус всех ИИ (HUD + системный промпт)</div>
+              <button class="btn sm" onclick="resetAllLeaderboard()" title="Всем выставить 0 ₽ и «ещё не стримил»">🧹 Сбросить всех</button>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:12px;color:var(--text);cursor:pointer;">
+              <input type="checkbox" id="lb-visible-toggle" checked onchange="toggleLeaderboardVisibility()" />
+              Показывать лидерборд с другими ИИ на стриме
+            </label>
+            <div id="leaderboard-editor"></div>
+            <p style="font-size:12px;color:var(--muted);margin-top:8px;">
+              Сними галочку <b>«Стримил»</b> — в лидерборде на стриме и в промпте будет <b>«ещё не стримил»</b>. Кнопка <b>↺</b> сбрасывает конкретную ИИшку на 0 ₽ и «ещё не стримил».
+            </p>
+          </div>
+        </div>
+
+        <!-- Tab 3: OBS & Stream Setup -->
+        <div class="tab-pane" id="tab-setup">
+          <div>
+            <div class="section-title">Автонастройка сцены OBS Studio</div>
+            <div class="row" style="margin-bottom:8px;">
+              <button class="btn primary grow" onclick="setupObsScene()">Собрать чистые слои в OBS</button>
+              <button class="btn" onclick="calibrateVm()">Подогнать Chromium 16:9</button>
+            </div>
+            <div class="row">
+              <button class="btn grow" onclick="api('/api/browser/start')">Запустить Playwright Chromium (без доступа к файлам)</button>
+              <button class="btn" onclick="api('/api/browser/stop')">Закрыть</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-title">Токены прямого эфира и виджеты DonationAlerts</div>
+            <div class="row" style="margin-bottom:8px;">
+              <input type="password" class="grow" id="da-token" placeholder="DonationAlerts widget token (алерты + сокет)" />
+            </div>
+            <div class="row" style="margin-bottom:8px;">
+              <input type="text" class="grow" id="da-goal-url" placeholder="URL плашки сбора DonationAlerts (https://www.donationalerts.com/widget/goal/...)" />
+            </div>
+            <div class="row" style="margin-bottom:8px;">
+              <input type="text" class="grow" id="chat-widget-url" placeholder="URL готового виджета чата (DonationAlerts / StreamElements — опц., иначе нативный YouTube Chat)" />
+            </div>
+            <div class="row">
+              <input type="text" class="grow" id="yt-vid" placeholder="YouTube: @канал (автопоиск), ссылка на стрим или Video ID" />
+              <button class="btn green" onclick="connectIntake()">Подключить</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-title">Источники OBS (добавляются автоматически)</div>
+            <div class="obs-link"><span>Live2D VTuber (прозрачный фон)</span><code>/vtuber</code></div>
+            <div class="obs-link"><span>Оверлей (таймер + лидерборд + виджеты)</span><code>/overlay</code></div>
+            <div class="obs-link"><span>DonationAlerts (алерты + плашка сбора)</span><code>donationalerts.com</code></div>
+            <div class="obs-link"><span>Экран-заглушка</span><code>/panic</code></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Live Broadcast Log -->
+      <div class="card">
+        <div class="feed-head">
+          <div class="section-title" style="margin:0;">Лента событий эфира</div>
+          <div class="filter-pills">
+            <button class="fpill active" onclick="setFilter('all', this)">Все</button>
+            <button class="fpill" onclick="setFilter('ai', this)">Реплики ИИ</button>
+            <button class="fpill" onclick="setFilter('donation', this)">Донаты</button>
+            <button class="fpill" onclick="setFilter('tool', this)">Действия</button>
+          </div>
+        </div>
+        <div id="feed"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let currentStatus = null;
+    let panicActive = false;
+    let activeFilter = 'all';
+    const allLogs = [];
+
+    const LOGOS = {
+      gemini: '/assets/gemini.png',
+      claude: '/assets/claude.png',
+      gpt: '/assets/gpt.png',
+      deepseek: '/assets/deepseek.png',
+    };
+
+    function switchTab(name, btn) {
+      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+      document.querySelectorAll('.tab-pane').forEach((p) => p.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById(`tab-${name}`).classList.add('active');
+    }
+
+    function setFilter(f, btn) {
+      activeFilter = f;
+      document.querySelectorAll('.fpill').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderFeed();
+    }
+
+    async function api(url, body = null) {
+      const opts = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
+      if (body !== null) opts.body = JSON.stringify(body);
+      const res = await fetch(url, opts);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) alert(data.detail || 'Ошибка запроса');
+      return data;
+    }
+
+    function fmtTimer(sec) {
+      const s = Math.max(0, Math.floor(sec || 0));
+      return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    }
+
+    function selectStreamer(id) {
+      const override = document.getElementById('mock-toggle').checked ? 'mock' : null;
+      api('/api/streamer/select', { streamer_id: id, provider_override: override });
+    }
+
+    function onMockToggle() {
+      if (currentStatus) selectStreamer(currentStatus.active_streamer.id);
+    }
+
+    function togglePanic() {
+      api('/api/panic', { enabled: !panicActive });
+    }
+
+    async function setupObsScene() {
+      const res = await api('/api/obs/setup_scene');
+      if (res.ok) {
+        alert(`Сцена OBS "${res.scene}" готова! Слои: ${(res.layers || []).join(', ')}`);
+      } else {
+        alert(res.error || 'OBS не подключён — убедись, что OBS Studio открыт.');
+      }
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        togglePanic();
+      }
+    });
+
+    function saveLeaderboardRow(id) {
+      const streamed = document.getElementById(`lb-check-${id}`).checked;
+      const rub = Number(document.getElementById(`lb-rub-${id}`).value || 0);
+      api('/api/leaderboard/update', { streamer_id: id, streamed, donations_rub: rub });
+    }
+
+    function resetLeaderboardRow(id) {
+      const chk = document.getElementById(`lb-check-${id}`);
+      const inp = document.getElementById(`lb-rub-${id}`);
+      if (chk) chk.checked = false;
+      if (inp) inp.value = 0;
+      api('/api/leaderboard/update', { streamer_id: id, streamed: false, donations_rub: 0 });
+    }
+
+    function resetAllLeaderboard() {
+      api('/api/leaderboard/reset_all');
+    }
+
+    function toggleLeaderboardVisibility() {
+      const enabled = document.getElementById('lb-visible-toggle').checked;
+      api('/api/leaderboard/visibility', { enabled });
+    }
+
+    function toggleObsChatHeader() {
+      const hide_header = document.getElementById('obs-hide-chat-header').checked;
+      api('/api/obs/chat_header', { hide_header });
+    }
+
+    function saveStreamDuration() {
+      const mins = Math.max(1, Math.min(600, Number(document.getElementById('stream-duration-min').value || 90)));
+      api('/api/stream/duration', { duration_minutes: mins });
+    }
+
+    function renderLeaderboard(list) {
+      const box = document.getElementById('leaderboard-editor');
+      if (box.dataset.rendered === '1') {
+        for (const r of list) {
+          const chk = document.getElementById(`lb-check-${r.id}`);
+          const inp = document.getElementById(`lb-rub-${r.id}`);
+          if (chk && document.activeElement !== chk) chk.checked = r.streamed;
+          if (inp && document.activeElement !== inp) inp.value = r.donations_rub;
+        }
+        return;
+      }
+      box.innerHTML = '';
+      for (const r of list) {
+        const div = document.createElement('div');
+        div.className = 'lb-item';
+        div.innerHTML = `
+          <img src="${LOGOS[r.id] || ''}" alt="${r.display_name}" />
+          <strong>${r.display_name}</strong>
+          <label><input type="checkbox" id="lb-check-${r.id}" ${r.streamed ? 'checked' : ''} onchange="saveLeaderboardRow('${r.id}')" /> Стримил</label>
+          <input type="number" id="lb-rub-${r.id}" value="${r.donations_rub}" placeholder="₽" />
+          <button class="btn sm" onclick="saveLeaderboardRow('${r.id}')">OK</button>
+          <button class="btn sm" onclick="resetLeaderboardRow('${r.id}')" title="Сбросить на 0 ₽ и «ещё не стримил»">↺</button>
+        `;
+        box.appendChild(div);
+      }
+      box.dataset.rendered = '1';
+    }
+
+    function applyStatus(st, intake = null) {
+      if (!st) return;
+      currentStatus = st;
+      const active = st.active_streamer || {};
+      document.documentElement.style.setProperty('--accent', active.accent_color || '#4285F4');
+      document.getElementById('top-logo').src = LOGOS[active.id] || '/assets/gemini.png';
+      document.getElementById('top-sub').textContent = `${active.display_name} · Голос: ${active.voice_base}`;
+      document.getElementById('stat-timer').textContent = fmtTimer(st.remaining_sec);
+      document.getElementById('stat-money').textContent = Number(st.session_donations_rub || 0).toLocaleString('ru-RU') + ' ₽';
+
+      const durInp = document.getElementById('stream-duration-min');
+      if (durInp && document.activeElement !== durInp && st.duration_sec) {
+        durInp.value = Math.max(1, Math.round(Number(st.duration_sec) / 60));
+      }
+      const lbVis = document.getElementById('lb-visible-toggle');
+      if (lbVis && document.activeElement !== lbVis) {
+        lbVis.checked = st.leaderboard_enabled !== false;
+      }
+      const chatHdr = document.getElementById('obs-hide-chat-header');
+      if (chatHdr && document.activeElement !== chatHdr && st.obs) {
+        chatHdr.checked = st.obs.hide_chat_header !== false;
+      }
+
+      const liveChip = document.getElementById('chip-live');
+      liveChip.className = 'chip' + (st.running ? ' live' : '');
+      document.getElementById('chip-live-txt').textContent = st.running ? 'В ЭФИРЕ' : 'ПАУЗА';
+
+      document.getElementById('chip-obs').className = 'chip' + (st.obs && st.obs.connected ? ' ok' : '');
+      document.getElementById('chip-browser').className = 'chip' + (st.browser_mode && st.browser_mode !== 'disconnected' ? ' ok' : '');
+      if (intake) {
+        applyIntake(intake);
+      }
+
+      panicActive = !!(st.obs && st.obs.panic_active);
+      const pbtn = document.getElementById('panic-btn');
+      pbtn.classList.toggle('active', panicActive);
+      pbtn.textContent = panicActive ? '🚨 СНЯТЬ ЗАГЛУШКУ' : 'ЗАГЛУШКА OBS';
+
+      for (const id of ['gemini', 'claude', 'gpt', 'deepseek']) {
+        const el = document.getElementById(`card-${id}`);
+        if (el) el.classList.toggle('active', active.id === id);
+      }
+      document.getElementById('mock-toggle').checked = st.provider_override === 'mock';
+      const ep = st.epidemic_music || {};
+      const epEl = document.getElementById('ep-status');
+      if (epEl) {
+        if (ep.playing && ep.title) {
+          const req = ep.requested_by ? ` · заказ: ${ep.requested_by}` : '';
+          epEl.textContent = `🎵 Epidemic Sound: ${ep.title}${ep.artist ? ' — ' + ep.artist : ''}${req}`;
+        } else {
+          epEl.textContent = 'Epidemic Sound: не играет';
+        }
+      }
+      const vMinInp = document.getElementById('vid-min-rub');
+      if (vMinInp && document.activeElement !== vMinInp && st.video_min_rub) {
+        vMinInp.value = st.video_min_rub;
+      }
+      const vqEl = document.getElementById('vid-queue-info');
+      if (vqEl) {
+        const cur = st.current_video ? `Сейчас: ${st.current_video.title} (Whisper: ${st.current_video.whisper_status || '—'})` : 'Видео не идёт';
+        const qLen = (st.video_queue || []).length;
+        const dr = st.donation_rules || {};
+        const mode = dr.queue_mode || 'fifo';
+        const longStr = dr.long_video_threshold_sec > 0 ? ` · длин.: ${dr.long_video_min_rub} ₽` : '';
+        const skipStr = dr.skip_video_rub > 0 ? ` · скип: ${dr.skip_video_rub} ₽` : '';
+        const aucStr = dr.auction_active ? ` · АУКЦИОН (${(dr.auction_lots || []).length} лотов)` : '';
+        vqEl.textContent = `${cur} · Очередь (${mode}): ${qLen} · от ${st.video_min_rub || 100} ₽${longStr}${skipStr}${aucStr}`;
+      }
+      const ctxEl = document.getElementById('ctx-info');
+      if (ctxEl && st.context) {
+        const tok = Number(st.context.tokens || 0).toLocaleString('ru-RU');
+        const lim = Number(st.context.compact_threshold || 100000).toLocaleString('ru-RU');
+        ctxEl.textContent = `Контекст: ${tok} / ${lim} ток · ходов: ${st.context.turns_in_context || 0} · компактов: ${st.context.compactions || 0}`;
+      }
+      renderLeaderboard(st.leaderboard || []);
+    }
+
+    function matchesFilter(kind) {
+      if (activeFilter === 'all') return true;
+      if (activeFilter === 'tool') return ['tool', 'widget', 'page', 'music', 'obs', 'browser'].includes(kind);
+      return kind === activeFilter;
+    }
+
+    function renderFeed() {
+      const box = document.getElementById('feed');
+      box.innerHTML = '';
+      for (const entry of allLogs) {
+        if (!matchesFilter(entry.kind)) continue;
+        const div = document.createElement('div');
+        div.className = `event-item ${entry.kind || 'system'}`;
+        const t = new Date((entry.ts || Date.now() / 1000) * 1000).toLocaleTimeString('ru-RU');
+        div.innerHTML = `<div class="event-meta"><span>${entry.kind || 'log'}</span><span>${t}</span></div><div></div>`;
+        div.lastChild.textContent = entry.text;
+        box.appendChild(div);
+      }
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function pushLog(entry) {
+      allLogs.push(entry);
+      if (allLogs.length > 200) allLogs.shift();
+      renderFeed();
+    }
+
+    function applyIntake(intake) {
+      if (!intake) return;
+      document.getElementById('chip-da').className = 'chip' + (intake.da_connected ? ' ok' : '');
+      const ytChip = document.getElementById('chip-yt');
+      if (ytChip) ytChip.className = 'chip' + (intake.yt_connected ? ' ok' : '');
+      const goalInp = document.getElementById('da-goal-url');
+      if (goalInp && document.activeElement !== goalInp && intake.da_goal_url && !goalInp.value) {
+        goalInp.value = intake.da_goal_url;
+      }
+      const chatInp = document.getElementById('chat-widget-url');
+      if (chatInp && document.activeElement !== chatInp && intake.chat_widget_url && !chatInp.value) {
+        chatInp.value = intake.chat_widget_url;
+      }
+      const ytInp = document.getElementById('yt-vid');
+      if (ytInp && document.activeElement !== ytInp && !ytInp.value) {
+        ytInp.value = intake.yt_video_id || intake.yt_channel || '';
+      }
+      const ytLiveInp = document.getElementById('yt-live-url');
+      if (ytLiveInp && document.activeElement !== ytLiveInp && !ytLiveInp.value) {
+        ytLiveInp.value = intake.yt_video_id || intake.yt_channel || '';
+      }
+      const ytSt = document.getElementById('yt-live-status');
+      if (ytSt) {
+        if (intake.yt_connected && intake.yt_video_id) {
+          ytSt.textContent = `YouTube чат ПОДКЛЮЧЁН · Video ID: ${intake.yt_video_id} (OBS Stream_Chat обновлён)`;
+          ytSt.style.color = '#86efac';
+        } else if (intake.yt_channel) {
+          ytSt.textContent = `Автопоиск открытого стрима на ${intake.yt_channel} (для закрытого вставь ссылку выше)`;
+          ytSt.style.color = 'var(--muted)';
+        } else {
+          ytSt.textContent = 'YouTube чат: не подключён';
+          ytSt.style.color = 'var(--muted)';
+        }
+      }
+    }
+
+    async function connectYoutubeStream() {
+      const val = (document.getElementById('yt-live-url').value || '').trim();
+      if (!val) return;
+      const res = await api('/api/intake/connect', { youtube_video_id: val });
+      if (res && res.yt_video_id) {
+        const ytSt = document.getElementById('yt-live-status');
+        if (ytSt) ytSt.textContent = `Подключаю стрим ${res.yt_video_id} + обновляю OBS Stream_Chat...`;
+      }
+    }
+
+    async function autoConnectChannel() {
+      const val = (document.getElementById('yt-live-url').value || '').trim();
+      const ch = val.startsWith('@') || val.includes('/@') ? val : '@slops_tv';
+      document.getElementById('yt-live-url').value = ch;
+      await api('/api/intake/connect', { youtube_channel: ch });
+    }
+
+    function simDonation() {
+      api('/api/simulate/donation', {
+        sender: document.getElementById('sim-sender').value,
+        amount_rub: Number(document.getElementById('sim-amount').value || 100),
+        message: document.getElementById('sim-msg').value,
+      });
+    }
+
+    function resetTestDonations() {
+      api('/api/donations/reset');
+    }
+
+    function clearAiWidgets() {
+      api('/api/widgets/clear');
+    }
+
+    function simChat() {
+      const inp = document.getElementById('sim-chat');
+      if (!inp.value.trim()) return;
+      api('/api/simulate/chat', { author: 'Зритель', text: inp.value });
+      inp.value = '';
+    }
+
+    function testTts() {
+      api('/api/tts/test', { text: document.getElementById('tts-text').value, emotion: 'hype' });
+    }
+
+    async function connectIntake() {
+      const res = await api('/api/intake/connect', {
+        da_token: document.getElementById('da-token').value,
+        da_goal_url: document.getElementById('da-goal-url').value,
+        chat_widget_url: document.getElementById('chat-widget-url').value,
+        youtube_video_id: document.getElementById('yt-vid').value,
+      });
+      if (res && (res.da_goal_saved || res.chat_widget_saved)) {
+        alert('Виджеты сохранены и обновлены в OBS!');
+      }
+    }
+
+    async function calibrateVm() {
+      const res = await api('/api/obs/calibrate_vm');
+      if (res.ok) {
+        const crop = (res.calibration && res.calibration.crop) || {};
+        alert(`Окно VM откалибровано! Crop: top=${crop.cropTop || 0}, bottom=${crop.cropBottom || 0}, left=${crop.cropLeft || 0}, right=${crop.cropRight || 0}`);
+      } else {
+        alert(res.error || 'Не удалось откалибровать — убедись, что OBS и VM запущены.');
+      }
+    }
+
+    function playEpidemic(preset = null) {
+      const q = preset || document.getElementById('ep-query').value || 'lofi chill';
+      document.getElementById('ep-query').value = q;
+      api('/api/epidemic/play', { query: q }).then((r) => {
+        if (r && r.ok === false && (r.reason || r.error)) alert(r.reason || r.error);
+      });
+    }
+
+    function controlEpidemic(action) {
+      api('/api/epidemic/control', { action });
+    }
+
+    function saveVideoPrice() {
+      const rub = Number(document.getElementById('vid-min-rub').value || 100);
+      api('/api/video/price', { min_rub: rub });
+    }
+
+    function runVision() {
+      api('/api/vision/inspect', { question: 'Опиши, что на экране браузера и безопасно ли это для стрима.' });
+    }
+
+    function connectWs() {
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const ws = new WebSocket(`${proto}://${location.host}/ws/dashboard`);
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'init') {
+          applyStatus(msg.status, msg.intake);
+          allLogs.length = 0;
+          (msg.logs || []).forEach((e) => allLogs.push(e));
+          renderFeed();
+        } else if (msg.type === 'status') {
+          applyStatus(msg.status);
+        } else if (msg.type === 'intake') {
+          applyIntake(msg.intake);
+        } else if (msg.type === 'log') {
+          pushLog(msg.entry);
+        } else if (msg.type === 'chat') {
+          pushLog({ ts: msg.message.ts, kind: 'system', text: `ЧАТ <${msg.message.author}>: ${msg.message.text}` });
+        }
+      };
+      ws.onclose = () => setTimeout(connectWs, 1500);
+    }
+    connectWs();
+  </script>
+</body>
+</html>
