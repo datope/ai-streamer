@@ -6,6 +6,7 @@ or `requirements.txt` are installed.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -108,7 +109,7 @@ def _check_playwright_chromium() -> ComponentStatus:
     roots: list[Path] = []
     if os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
         roots.append(Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"]))
-    if os.name == "nt":
+    elif os.name == "nt":
         local_app = os.environ.get("LOCALAPPDATA")
         if local_app:
             roots.append(Path(local_app) / "ms-playwright")
@@ -209,7 +210,9 @@ def _check_live2d_models() -> ComponentStatus:
 
 
 def detect_components(simulate_missing: set[str] | None = None) -> list[ComponentStatus]:
+    env_sim = os.environ.get("AI_STREAMER_SIMULATE_MISSING", "")
     sim = {s.strip().lower() for s in (simulate_missing or set()) if s.strip()}
+    sim.update(s.strip().lower() for s in env_sim.split(",") if s.strip())
     statuses = [
         _check_python_venv(),
         _check_playwright_chromium(),
@@ -455,7 +458,9 @@ def run_interactive_setup(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="AI Streamer cold-start dependency checker & installer")
     parser.add_argument("--check", action="store_true", help="Only check dependencies and print status")
+    parser.add_argument("--json", action="store_true", help="Output check results as JSON (with --check)")
     parser.add_argument("--install-all", action="store_true", help="Install all missing components without prompting")
+    parser.add_argument("--install", default="", help="Comma-separated component keys to install directly")
     parser.add_argument("--skip", action="store_true", help="Skip setup check")
     parser.add_argument("--dry-run", action="store_true", help="Show what would be installed without downloading")
     parser.add_argument(
@@ -467,7 +472,35 @@ def main(argv: list[str] | None = None) -> int:
     if args.skip:
         return 0
     sim = {x.strip() for x in args.simulate_missing.split(",") if x.strip()}
+    if args.install:
+        ensure_env_file()
+        keys = [k.strip().lower() for k in args.install.split(",") if k.strip()]
+        failed = []
+        for k in keys:
+            if args.dry_run:
+                print(f"[dry-run] Установил бы: {k}", flush=True)
+                continue
+            fn = DEFAULT_INSTALLERS.get(k)
+            if not fn or not fn():
+                failed.append(k)
+        return 1 if failed else 0
     statuses = detect_components(simulate_missing=sim or None)
+    if args.check and args.json:
+        ensure_env_file(print_fn=lambda _m: None)
+        payload = {
+            "all_ok": all(c.installed for c in statuses),
+            "components": [
+                {"key": c.key, "name": c.name, "installed": c.installed, "detail": c.detail, "optional": c.optional}
+                for c in statuses
+            ],
+            "missing": [
+                {"key": c.key, "name": c.name, "detail": c.detail, "optional": c.optional}
+                for c in statuses
+                if not c.installed
+            ],
+        }
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0 if payload["all_ok"] else 2
     res = run_interactive_setup(
         statuses=statuses,
         install_all=args.install_all,

@@ -39,10 +39,46 @@ public partial class MainWindow : Window
 
         _loading = false;
         Closing += MainWindow_Closing;
+        Loaded += MainWindow_Loaded;
 
         AppendLog($"[INIT] Проект: {_root}");
         AppendLog("[INIT] Режим без VM: изолированный Playwright Chromium (файловые диалоги заблокированы) + Live2D + Piper + OBS.");
         AppendLog("[INIT] Жми «ЗАПУСТИТЬ ВСЁ» — поднимется Playwright Chromium, OBS со сценой AI_Streamer и Пульт.");
+    }
+
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var missing = await ColdStartChecker.CheckMissingAsync(_root);
+            if (missing.Count == 0) return;
+
+            var names = string.Join(", ", missing.Select(m => m.Name));
+            AppendLog($"[SETUP] Не найдены компоненты: {names}");
+
+            var picked = ColdStartChecker.PromptUserChoice(this, missing);
+            if (picked.Count == 0)
+            {
+                AppendLog("[SETUP] Установка пропущена пользователем.");
+                return;
+            }
+
+            BtnStart.IsEnabled = false;
+            HeaderBadge.Text = "УСТАНОВКА...";
+            try
+            {
+                await ColdStartChecker.InstallComponentsAsync(_root, picked, AppendLog);
+            }
+            finally
+            {
+                HeaderBadge.Text = "ГОТОВ";
+                BtnStart.IsEnabled = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[SETUP] Ошибка проверки компонентов: {ex.Message}");
+        }
     }
 
     private void ApplySelectedOption(StreamerOption opt, string? preferredModel = null)
